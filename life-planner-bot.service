@@ -1,0 +1,17 @@
+[Unit]
+Description=Life Planner Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/life-planner/life-planner-bot
+Environment=LIFE_PLANNER_BOT_TOKEN=
+Environment=ADMIN_ID=
+Environment=OPENROUTER_API_KEY=
+ExecStart=/home/life-planner/life-planner-bot/venv/bin/python -m bot.main
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
