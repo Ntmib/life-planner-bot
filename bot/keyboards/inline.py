@@ -57,6 +57,33 @@ def task_action_kb(task_id: int) -> InlineKeyboardMarkup:
     ])
 
 
+def task_step_kb(task_id: int) -> InlineKeyboardMarkup:
+    """Buttons for step-by-step task view."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="\u2705 Шаг выполнен", callback_data=f"step:done:{task_id}"),
+            InlineKeyboardButton(text="\u23ed Пропустить", callback_data=f"task:skip:{task_id}"),
+        ],
+        [
+            InlineKeyboardButton(text="\U0001f4cb Все шаги", callback_data=f"task:expand:{task_id}"),
+        ]
+    ])
+
+
+def task_next_kb(task_id: int) -> InlineKeyboardMarkup:
+    """Shown when a task is completed."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="\u25b6 Следующая задача", callback_data=f"task:next:{task_id}")]
+    ])
+
+
+def continue_kb() -> InlineKeyboardMarkup:
+    """Button to continue with next pending task."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="\u25b6 Начать", callback_data="task:continue")]
+    ])
+
+
 def onboarding_confirm_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [

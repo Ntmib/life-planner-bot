@@ -5,9 +5,10 @@ from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from bot.db import update_user, add_task
+from bot.db import update_user, add_task, get_next_pending_task
 from bot.services.ai import break_down_goal
-from bot.keyboards.inline import onboarding_confirm_kb
+from bot.keyboards.inline import onboarding_confirm_kb, continue_kb
+from bot.utils import progress_bar
 
 router = Router()
 
@@ -33,14 +34,24 @@ async def on_confirm_tasks(callback: CallbackQuery, db_user: dict, state: FSMCon
             priority=t.get("priority", 2),
             category=t.get("category", "goal"),
             scheduled_date=today,
+            steps=t.get("steps", []),
         )
 
     await state.clear()
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.message.answer(
-        f"Цель сохранена! {len(tasks)} задач добавлено на сегодня.\n\n"
-        "Теперь просто пиши задачи свободным текстом — я их распарсю и расставлю приоритеты.\n\n"
-        "Утром в 08:00 получишь брифинг с TOP-3."
+
+    # Compact summary with progress bars
+    lines = [f"\U0001f3af <b>Цель:</b> {goal}\n"]
+    for i, t in enumerate(tasks, 1):
+        total = len(t.get("steps", []))
+        icon = "\U0001f3af" if t.get("priority") == 1 else "\U0001f4cc"
+        bar = f"  {progress_bar(0, total)}" if total > 0 else ""
+        lines.append(f"{i}. {icon} {t['text']}{bar}")
+    lines.append(f"\n\u2705 {len(tasks)} задач на сегодня. Начни с первой!")
+
+    await callback.message.edit_text(
+        "\n".join(lines),
+        reply_markup=continue_kb(),
+        parse_mode="HTML",
     )
     await callback.answer()
 
@@ -58,9 +69,9 @@ async def start_onboarding(message: Message, state: FSMContext):
     await message.answer(
         "Давай определим твою главную цель.\n\n"
         "Что для тебя сейчас самое важное? Например:\n"
-        "• Запустить YouTube-канал\n"
-        "• Выучить английский\n"
-        "• Наладить режим дня\n\n"
+        "\u2022 Запустить YouTube-канал\n"
+        "\u2022 Выучить английский\n"
+        "\u2022 Наладить режим дня\n\n"
         "Напиши одним сообщением:"
     )
     await state.set_state(Onboarding.waiting_goal)
@@ -83,7 +94,7 @@ async def on_goal_received(message: Message, db_user: dict, state: FSMContext):
         await message.answer("Напиши цель текстом.")
         return
 
-    await message.answer("Анализирую цель и разбиваю на задачи...")
+    await message.answer("Анализирую цель и составляю план...")
 
     try:
         tasks = await break_down_goal(goal)
@@ -91,23 +102,19 @@ async def on_goal_received(message: Message, db_user: dict, state: FSMContext):
         await message.answer(f"Ошибка AI: {e}\nПопробуй переформулировать цель.")
         return
 
-    task_lines = []
-    for t in tasks:
-        icon = "🎯" if t.get("priority") == 1 else "📝"
-        task_lines.append(f"{icon} <b>{t['text']}</b>")
-        for i, step in enumerate(t.get("steps", []), 1):
-            marker = "▸" if i <= 2 else "·"
-            fmt = f"<b>{step}</b>" if i <= 2 else step
-            task_lines.append(f"  {marker} {fmt}")
-    tasks_text = "\n".join(task_lines)
+    # Compact plan - one message
+    lines = [f"\U0001f3af <b>Цель:</b> {goal}\n"]
+    for i, t in enumerate(tasks, 1):
+        total = len(t.get("steps", []))
+        icon = "\U0001f3af" if t.get("priority") == 1 else "\U0001f4cc"
+        bar = f"  {progress_bar(0, total)}" if total > 0 else ""
+        lines.append(f"{i}. {icon} {t['text']}{bar}")
 
     await state.update_data(parsed_tasks=tasks, goal_text=goal)
     await state.set_state(Onboarding.confirming_tasks)
 
     await message.answer(
-        f"<b>Твоя цель:</b> {goal}\n\n"
-        f"<b>Задачи:</b>\n{tasks_text}\n\n"
-        "Всё верно?",
+        "\n".join(lines) + "\n\nВсё верно?",
         reply_markup=onboarding_confirm_kb(),
         parse_mode="HTML",
     )

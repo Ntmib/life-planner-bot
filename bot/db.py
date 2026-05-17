@@ -1,3 +1,5 @@
+import json
+
 import aiosqlite
 from bot.config import DB_PATH
 
@@ -63,6 +65,15 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS idx_users_telegram
                 ON users(telegram_id);
         """)
+        await db.commit()
+
+        # Migration: add steps columns if missing
+        cursor = await db.execute("PRAGMA table_info(tasks)")
+        cols = {row[1] for row in await cursor.fetchall()}
+        if "steps" not in cols:
+            await db.execute("ALTER TABLE tasks ADD COLUMN steps TEXT DEFAULT '[]'")
+        if "steps_done" not in cols:
+            await db.execute("ALTER TABLE tasks ADD COLUMN steps_done INTEGER DEFAULT 0")
         await db.commit()
     finally:
         await db.close()
@@ -152,16 +163,70 @@ async def get_user_stats() -> dict:
 # --- Tasks ---
 
 async def add_task(user_id: int, text: str, priority: int = 2,
-                   category: str = "one-time", scheduled_date: str | None = None) -> int:
+                   category: str = "one-time", scheduled_date: str | None = None,
+                   steps: list | None = None) -> int:
+    steps_json = json.dumps(steps or [], ensure_ascii=False)
     db = await get_db()
     try:
         cursor = await db.execute(
-            """INSERT INTO tasks (user_id, text, priority, category, scheduled_date)
-               VALUES (?, ?, ?, ?, ?)""",
-            (user_id, text, priority, category, scheduled_date),
+            """INSERT INTO tasks (user_id, text, priority, category, scheduled_date, steps, steps_done)
+               VALUES (?, ?, ?, ?, ?, ?, 0)""",
+            (user_id, text, priority, category, scheduled_date, steps_json),
         )
         await db.commit()
         return cursor.lastrowid
+    finally:
+        await db.close()
+
+
+async def get_task(task_id: int) -> dict | None:
+    db = await get_db()
+    try:
+        cursor = await db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["steps"] = json.loads(d.get("steps") or "[]")
+        return d
+    finally:
+        await db.close()
+
+
+async def advance_task_step(task_id: int) -> dict | None:
+    """Increment steps_done. Auto-completes task when all steps done."""
+    db = await get_db()
+    try:
+        await db.execute(
+            "UPDATE tasks SET steps_done = steps_done + 1 WHERE id = ?", (task_id,)
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    task = await get_task(task_id)
+    if task:
+        total = len(task.get("steps", []))
+        if total > 0 and task["steps_done"] >= total and task["status"] != "done":
+            await update_task_status(task_id, "done")
+            task["status"] = "done"
+    return task
+
+
+async def get_next_pending_task(user_id: int) -> dict | None:
+    db = await get_db()
+    try:
+        cursor = await db.execute(
+            """SELECT * FROM tasks
+               WHERE user_id = ? AND status = 'pending'
+               ORDER BY priority ASC, created_at ASC LIMIT 1""",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["steps"] = json.loads(d.get("steps") or "[]")
+        return d
     finally:
         await db.close()
 
